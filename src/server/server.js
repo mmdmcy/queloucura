@@ -17,6 +17,11 @@ import { callOpenAICompatible } from "../providers/openaiCompatible.js";
 /** @typedef {import("../shared/types.js").ChatResponse} ChatResponse */
 /** @typedef {import("../shared/types.js").ProviderConfig} ProviderConfig */
 
+// .env in the repository root sets the defaults below; a variable already set
+// in the environment wins. Without the file the built-in defaults apply.
+const envFile = fileURLToPath(new URL("../../.env", import.meta.url));
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+
 const port = Number(process.env.PORT || 8787);
 // The browser loads the page and its modules straight from the source tree:
 // index.html, and the client, core and shared folders it imports. Nothing

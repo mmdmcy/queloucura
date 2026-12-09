@@ -17,7 +17,7 @@ cp .env.example .env
 npm run dev
 ```
 
-It needs Node.js 20 or newer and nothing else: no `npm install`, no build step.
+It needs Node.js 20.12 or newer (for `process.loadEnvFile`) and nothing else: no `npm install`, no build step.
 
 Open `http://127.0.0.1:8787`.
 
