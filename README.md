@@ -37,7 +37,7 @@ npm start
 
 Open `http://127.0.0.1:8787`. The port is `PORT`.
 
-With Ollama, start `ollama serve` and pull a model such as `llama3.1`. For an OpenAI-compatible API, set `OPENAI_API_KEY`, choose "OpenAI-compatible" in the UI and set the base URL and model to test.
+With Ollama, start `ollama serve` and pull a model such as `llama3.1`. For an OpenAI-compatible API, set `OPENAI_BASE_URL` and `OPENAI_API_KEY`, choose "OpenAI-compatible" in the UI and set the same base URL and a model to test. An environment key is sent only to its configured base URL. A different provider can use a key entered in the UI. Redirects are refused.
 
 | Command | Does |
 |---------|------|

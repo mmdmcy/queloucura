@@ -17,6 +17,7 @@ import { approxTokens } from "../core/metrics.js";
 const state = {
   /** @type {ConversationItem[]} */
   messages: [],
+  destination: "",
   settings: { ...DEFAULT_SETTINGS },
   /** @type {ChatResponse | undefined} */
   lastResponse: undefined,
@@ -264,10 +265,22 @@ async function postChat(profileId, messages) {
   return result;
 }
 
+// Both sending and comparing include the current transcript.
+function approveDestination() {
+  const { kind, baseUrl, model } = readProvider();
+  const next = JSON.stringify([kind, baseUrl, model]);
+  if (state.messages.length && next !== state.destination &&
+      !window.confirm("Send this conversation to the newly selected provider and model? Cancel to keep it here.")) {
+    return false;
+  }
+  state.destination = next;
+  return true;
+}
+
 async function sendPrompt() {
   const prompt = els.prompt.value.trim();
 
-  if (!prompt) {
+  if (!prompt || !approveDestination()) {
     return;
   }
 
@@ -304,7 +317,7 @@ async function sendPrompt() {
 async function compareProfiles() {
   const prompt = els.prompt.value.trim();
 
-  if (!prompt) {
+  if (!prompt || !approveDestination()) {
     return;
   }
 
@@ -468,6 +481,7 @@ function setStatus(status) {
 }
 
 function syncProviderDefaults() {
+  els.apiKey.value = "";
   if (providerKind() === "ollama") {
     els.baseUrl.value = "http://localhost:11434";
     els.model.value = "llama3.1";
@@ -536,6 +550,7 @@ function wireEvents() {
   });
   byId("load-probe").addEventListener("click", loadProbe);
   byId("refresh-models").addEventListener("click", () => void refreshModels());
+  els.baseUrl.addEventListener("input", () => { els.apiKey.value = ""; });
   els.providerKind.addEventListener("change", syncProviderDefaults);
   els.prompt.addEventListener("input", renderStats);
 

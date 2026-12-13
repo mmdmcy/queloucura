@@ -49,9 +49,6 @@ const mimeTypes = {
 function sendJson(response, status, payload) {
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type",
-    "access-control-allow-methods": "GET,POST,OPTIONS"
   });
   response.end(JSON.stringify(payload, null, 2));
 }
@@ -246,8 +243,17 @@ function serveStatic(response, url, headOnly = false) {
   stream.pipe(response);
 }
 
-const server = createServer((request, response) => {
+export const server = createServer((request, response) => {
   void (async () => {
+    // Only the local address serving the page is trusted. Checking Host as well
+    // as Origin prevents a DNS-rebinding name from becoming a same-origin page.
+    const host = request.headers.host || "";
+    const allowedHost = /^(?:localhost|127\.0\.0\.1)(?::[0-9]+)?$/i.test(host);
+    const origin = request.headers.origin;
+    if (!allowedHost || (origin && origin !== `http://${host}`) || request.headers["sec-fetch-site"] === "cross-site") {
+      sendError(response, 403, "Forbidden");
+      return;
+    }
     const url = new URL(request.url || "/", "http://127.0.0.1");
 
     if (request.method === "OPTIONS") {
@@ -271,6 +277,10 @@ const server = createServer((request, response) => {
     }
 
     if (request.method === "POST" && url.pathname === "/api/chat") {
+      if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers["content-type"] || "")) {
+        sendError(response, 415, "Content-Type must be application/json");
+        return;
+      }
       await handleChat(request, response);
       return;
     }
@@ -287,6 +297,8 @@ const server = createServer((request, response) => {
   });
 });
 
-server.listen(port, "127.0.0.1", () => {
-  console.log(`Queloucura API listening on http://127.0.0.1:${port}`);
-});
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  server.listen(port, "127.0.0.1", () => {
+    console.log(`Queloucura API listening on http://127.0.0.1:${port}`);
+  });
+}

@@ -27,7 +27,10 @@ function normalizeBaseUrl(baseUrl) {
 export async function callOpenAICompatible(provider, messages, temperature) {
   const baseUrl = normalizeBaseUrl(provider.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1");
   const model = provider.model || process.env.OPENAI_MODEL || "gpt-4.1-mini";
-  const apiKey = provider.apiKey || process.env.OPENAI_API_KEY;
+  // An environment key belongs only to its configured base URL. A caller
+  // choosing another provider must supply that provider's own key explicitly.
+  const trustedBase = normalizeBaseUrl(process.env.OPENAI_BASE_URL || "https://api.openai.com/v1");
+  const apiKey = provider.apiKey || (new URL(baseUrl).href === new URL(trustedBase).href ? process.env.OPENAI_API_KEY : undefined);
   /** @type {Record<string, string>} */
   const headers = {
     "content-type": "application/json"
@@ -43,6 +46,7 @@ export async function callOpenAICompatible(provider, messages, temperature) {
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
+    redirect: "error",
     headers,
     body: JSON.stringify({
       model,

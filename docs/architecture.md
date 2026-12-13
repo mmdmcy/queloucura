@@ -22,4 +22,10 @@ The app is a local JavaScript web tool with a small API server and a browser cli
 
 ## Privacy Shape
 
-The server does not write transcripts, provider responses, uploads, or API keys to disk. API keys entered in the UI are sent only to the local API server for the current request. Public repo hygiene is enforced through `.gitignore`; private notes, local env files, state, logs, uploads, and `AGENTS.md` are ignored.
+The server does not write transcripts, provider responses, uploads, or API keys to disk. The local API forwards an entered key to the chosen provider. Changing the provider or base URL clears the key field. Sending or comparing an existing conversation after changing the provider, base URL or model requires confirmation. Public repo hygiene is enforced through `.gitignore`; private notes, local env files, state, logs, uploads, and `AGENTS.md` are ignored.
+
+The local server accepts browser requests only from its own origin and rejects
+non-local Host names. Command-line clients can call it without an Origin header.
+The environment API key is used only for the configured `OPENAI_BASE_URL`
+(or the default OpenAI base); another base URL needs its own explicitly supplied
+key. OpenAI-compatible requests do not follow redirects.
