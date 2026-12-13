@@ -48,6 +48,25 @@ With Ollama, start `ollama serve` and pull a model such as `llama3.1`. For an Op
 Transcripts stay in the browser. The server writes no transcript log.
 
 
+## Temporary chat
+
+To lock the browser to one model, run a trusted provider command on the same machine.
+
+```sh
+node src/server/server.js --session vendor/model /absolute/path/to/provider
+```
+
+Open the printed link and keep it private. Anyone who can reach the server
+and has the link can reuse it for 30 minutes or until you press Ctrl+C.
+After a refresh, reopen the link. Comparing profiles sends multiple requests.
+
+The server skips `.env` in this mode. Give the command any extra arguments
+after its path. Keep secrets out of the arguments. The command receives
+one JSON object on stdin with `model`, `messages`, `temperature` and
+`stream: false`. It should write one OpenAI-compatible JSON response with
+`choices[0].message.content` and token usage to stdout.
+
+
 ## Build
 
 Nothing to build: no dependencies, no bundler. `npm install` is not needed.

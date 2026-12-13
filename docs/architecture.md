@@ -29,3 +29,10 @@ non-local Host names. Command-line clients can call it without an Origin header.
 The environment API key is used only for the configured `OPENAI_BASE_URL`
 (or the default OpenAI base); another base URL needs its own explicitly supplied
 key. OpenAI-compatible requests do not follow redirects.
+
+Temporary sessions listen on a random loopback port. The browser removes the
+token from the URL fragment and keeps it in memory. All API requests require
+that token. The server fixes the model and command at startup and refuses
+provider overrides. Each request starts the command without a shell. It
+inherits the server's environment and OS permissions. The command controls
+where messages go and whether they are stored.

@@ -366,6 +366,11 @@ output {
     grid-template-columns: 300px 1fr;
   }
 
+  .session .shell {
+    height: auto;
+    grid-template-rows: minmax(550px, calc(100dvh - 110px)) auto;
+  }
+
   .metrics {
     grid-column: 1 / -1;
     min-height: 260px;
@@ -395,5 +400,63 @@ output {
 
   .composer-actions {
     flex-direction: column;
+  }
+}
+
+#provider-settings:not(.is-hidden) {
+  display: grid;
+  gap: 14px;
+}
+
+#session-model {
+  color: #173d3c;
+  border-left: 2px solid #245250;
+  padding-left: 14px;
+  overflow-wrap: anywhere;
+}
+
+#session-model span {
+  display: block;
+  margin-top: 3px;
+  font-size: .85rem;
+  color: #43504e;
+}
+
+#send-error {
+  color: #8d3f2d;
+}
+
+#send-error:empty {
+  display: none;
+}
+
+.session-error {
+  max-width: 32rem;
+  margin: 12vh auto;
+  padding: 20px;
+}
+
+@media (max-width: 760px) {
+  .session .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  #session-model {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .session .status {
+    max-width: 40vw;
+  }
+
+  .session .workspace {
+    order: -1;
+    min-height: 0;
+    grid-template-rows: minmax(170px, 28dvh) auto;
   }
 }

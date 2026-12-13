@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, isAbsolute, join, normalize, relative, sep } from "node:path";
@@ -17,18 +19,78 @@ import { callOpenAICompatible } from "../providers/openaiCompatible.js";
 /** @typedef {import("../shared/types.js").ChatResponse} ChatResponse */
 /** @typedef {import("../shared/types.js").ProviderConfig} ProviderConfig */
 
-// .env in the repository root sets the defaults below; a variable already set
-// in the environment wins. Without the file the built-in defaults apply.
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const session = isMain ? sessionConfig(process.argv.slice(2)) : null;
+// Only the launch command can select an executable. Ignore project settings
+// in a temporary session and let the OS choose an unused loopback port.
 const envFile = fileURLToPath(new URL("../../.env", import.meta.url));
-if (existsSync(envFile)) process.loadEnvFile(envFile);
-
-const port = Number(process.env.PORT || 8787);
+if (!session && existsSync(envFile)) process.loadEnvFile(envFile);
+const port = session ? 0 : Number(process.env.PORT || 8787);
 // The browser loads the page and its modules straight from the source tree:
 // index.html, and the client, core and shared folders it imports. Nothing
 // else under the repository root is served.
 const appRoot = fileURLToPath(new URL("../../", import.meta.url));
 const publicFolders = ["src/client/", "src/core/", "src/shared/"];
 const maxBodyBytes = 1_000_000;
+const sessionLifetimeMs = 30 * 60 * 1000;
+const providerTimeoutMs = 2 * 60 * 1000;
+const maxProviderBytes = 2_000_000;
+
+function sessionConfig(args) {
+  if (!args.length) return null;
+  const [flag, model, ...argv] = args;
+  if (flag !== "--session" || !model?.trim() || model.trim() !== model || !argv[0] || !isAbsolute(argv[0])) {
+    throw new Error("Usage: --session MODEL /absolute/path/to/provider [ARGS...]");
+  }
+  return { argv, model, token: randomBytes(32).toString("base64url") };
+}
+
+const children = new Set();
+let sessionExpired = false;
+
+function sessionAuthorized(header) {
+  const expected = Buffer.from(`Bearer ${session.token}`);
+  const actual = Buffer.from(header || "");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function callSessionProvider(messages, temperature) {
+  return new Promise((resolve, reject) => {
+    if (sessionExpired || children.size >= HARNESS_PROFILES.length) {
+      reject(new Error("Session unavailable."));
+      return;
+    }
+    const child = spawn(session.argv[0], session.argv.slice(1), { shell: false, stdio: ["pipe", "pipe", "ignore"] });
+    children.add(child);
+    let size = 0;
+    const chunks = [];
+    let failed = false;
+    const fail = () => { if (!failed) { failed = true; child.kill("SIGKILL"); reject(new Error("Local provider failed.")); } };
+    const timer = setTimeout(fail, providerTimeoutMs);
+    child.on("error", fail);
+    child.stdin.on("error", fail);
+    child.stdout.on("error", fail);
+    child.stdout.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > maxProviderBytes) fail();
+      else chunks.push(chunk);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      children.delete(child);
+      if (failed) return;
+      if (code !== 0 || sessionExpired) { fail(); return; }
+      try {
+        const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const content = result.choices?.[0]?.message?.content;
+        const usage = result.usage;
+        if (typeof content !== "string" || !content || !usage || ![usage.prompt_tokens, usage.completion_tokens, usage.total_tokens].every((n) => Number.isSafeInteger(n) && n >= 0)) throw new Error();
+        resolve({ content, usage: { promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens, totalTokens: usage.total_tokens } });
+      } catch { fail(); }
+    });
+    child.stdin.end(JSON.stringify({ model: session.model, messages, temperature, stream: false }));
+  });
+}
 
 /** @type {Record<string, string>} */
 const mimeTypes = {
@@ -153,10 +215,14 @@ async function handleChat(request, response) {
   /** @type {ChatRequest} */
   const body = await readJsonBody(request);
   validateChatRequest(body);
+  if (session && (body.provider.kind !== "openai-compatible" || body.provider.model !== session.model || Object.keys(body.provider).some((key) => key !== "kind" && key !== "model"))) {
+    sendError(response, 400, "Invalid session provider");
+    return;
+  }
 
   const { profileName, stressors, messages } = composeMessages(body);
   const started = performance.now();
-  const providerResult = await runProvider(body.provider, messages, body.settings.temperature);
+  const providerResult = session ? await callSessionProvider(messages, body.settings.temperature) : await runProvider(body.provider, messages, body.settings.temperature);
   const elapsedMs = Math.round(performance.now() - started);
   const stats = buildResponseStats(messages, providerResult.content, elapsedMs, providerResult.usage);
   /** @type {ChatResponse} */
@@ -254,7 +320,17 @@ export const server = createServer((request, response) => {
       sendError(response, 403, "Forbidden");
       return;
     }
+    if (session) {
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("Referrer-Policy", "no-referrer");
+      response.setHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    }
     const url = new URL(request.url || "/", "http://127.0.0.1");
+
+    if (session && url.pathname.startsWith("/api/") && (sessionExpired || !sessionAuthorized(request.headers.authorization))) {
+      sendError(response, 401, "Unauthorized");
+      return;
+    }
 
     if (request.method === "OPTIONS") {
       sendJson(response, 204, {});
@@ -262,7 +338,7 @@ export const server = createServer((request, response) => {
     }
 
     if (request.method === "GET" && url.pathname === "/api/health") {
-      sendJson(response, 200, { ok: true });
+      sendJson(response, 200, session ? { ok: true, sessionModel: session.model } : { ok: true });
       return;
     }
 
@@ -272,6 +348,7 @@ export const server = createServer((request, response) => {
     }
 
     if (request.method === "GET" && url.pathname === "/api/models") {
+      if (session) { sendError(response, 403, "Forbidden"); return; }
       await handleModels(url, response);
       return;
     }
@@ -293,12 +370,25 @@ export const server = createServer((request, response) => {
     sendError(response, 404, "Not found");
   })().catch((/** @type {unknown} */ error) => {
     const message = error instanceof Error ? error.message : "Unexpected server error.";
-    sendError(response, 500, "Request failed", message);
+    sendError(response, 500, "Request failed", session ? undefined : message);
   });
 });
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (session) {
+  server.on("listening", () => {
+    const timer = setTimeout(() => {
+      sessionExpired = true;
+      for (const child of children) child.kill("SIGKILL");
+      server.close();
+      server.closeAllConnections();
+    }, sessionLifetimeMs);
+    timer.unref();
+    server.once("close", () => clearTimeout(timer));
+  });
+}
+
+if (isMain) {
   server.listen(port, "127.0.0.1", () => {
-    console.log(`Queloucura API listening on http://127.0.0.1:${port}`);
+    console.log(`Queloucura API listening on http://127.0.0.1:${server.address().port}${session ? `/#session=${session.token}` : ""}`);
   });
 }

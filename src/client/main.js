@@ -14,6 +14,13 @@ import { approxTokens } from "../core/metrics.js";
  * @typedef {ChatMessage & { diagnostics?: ChatResponse["diagnostics"], stats?: ChatResponse["stats"] }} ConversationItem
  */
 
+// Keep the session credential in this tab's memory only.
+const sessionToken = new URLSearchParams(location.hash.slice(1)).get("session");
+if (sessionToken !== null) history.replaceState(null, "", location.pathname + location.search);
+const authHeaders = new Headers();
+if (sessionToken) authHeaders.set("Authorization", `Bearer ${sessionToken}`);
+let sessionModel = "";
+
 const state = {
   /** @type {ConversationItem[]} */
   messages: [],
@@ -34,15 +41,20 @@ const state = {
       <p class="eyebrow">Open harness lab</p>
       <h1>Queloucura</h1>
     </div>
-    <div class="status" id="connection-status">Idle</div>
+    <section id="session-model" class="is-hidden" aria-label="Session model">
+      <strong></strong>
+      <span>30-minute session · Only send text you can share with this provider.</span>
+    </section>
+    <div class="status" id="connection-status" role="status">Connecting…</div>
   </header>
-  <div class="shell">
+  <div class="shell" inert>
     <aside class="panel controls">
       <div class="panel-header">
         <h2>Run</h2>
         <button class="ghost" id="reset-chat" type="button">Reset</button>
       </div>
 
+      <div id="provider-settings">
       <label>
         Provider
         <select id="provider-kind">
@@ -68,6 +80,8 @@ const state = {
         API key
         <input id="api-key" type="password" autocomplete="off" spellcheck="false" />
       </label>
+
+      </div>
 
       <label>
         Harness
@@ -110,6 +124,7 @@ const state = {
       <section class="transcript" id="transcript"></section>
       <form class="composer" id="composer">
         <textarea id="prompt" rows="5" placeholder="Ask a productivity-assistant task..."></textarea>
+        <div id="send-error" role="alert"></div>
         <div class="composer-actions">
           <button id="compare" class="secondary" type="button">Compare Profiles</button>
           <button id="send" type="submit">Send</button>
@@ -228,6 +243,7 @@ function requestMessages(prompt) {
 }
 
 function readProvider() {
+  if (sessionModel) return { kind: providerKind(), model: sessionModel };
   return {
     kind: providerKind(),
     baseUrl: els.baseUrl.value.trim(),
@@ -242,11 +258,12 @@ function readProvider() {
  * @returns {Promise<ChatResponse>}
  */
 async function postChat(profileId, messages) {
+  const headers = new Headers(authHeaders);
+  headers.set("Content-Type", "application/json");
   const response = await fetch("/api/chat", {
     method: "POST",
-    headers: {
-      "content-type": "application/json"
-    },
+    headers,
+    redirect: "error",
     body: JSON.stringify({
       provider: readProvider(),
       profileId,
@@ -286,14 +303,14 @@ async function sendPrompt() {
 
   const profileId = /** @type {HarnessProfileId} */ (els.profile.value);
   const outgoing = requestMessages(prompt);
-  state.messages.push({ role: "user", content: prompt });
-  els.prompt.value = "";
-  renderTranscript();
+  els.prompt.readOnly = true;
   startTimer("Running");
 
   try {
     const result = await postChat(profileId, outgoing);
     state.lastResponse = result;
+    state.messages.push({ role: "user", content: prompt });
+    els.prompt.value = "";
     state.messages.push({
       role: "assistant",
       content: result.content,
@@ -302,12 +319,12 @@ async function sendPrompt() {
     });
     setStatus("Complete");
   } catch (error) {
-    state.messages.push({
-      role: "assistant",
-      content: error instanceof Error ? error.message : "Request failed."
-    });
-    setStatus("Error");
+    setStatus(sessionModel ? "Send failed · draft kept" : "Error");
+    byId("send-error").textContent = sessionModel
+      ? "Check that the session is still running and try again. A new session needs a new terminal link."
+      : (error instanceof Error ? error.message : "Request failed.");
   } finally {
+    els.prompt.readOnly = false;
     stopTimer();
     renderTranscript();
     renderStats();
@@ -333,7 +350,7 @@ async function compareProfiles() {
     state.comparison = results
       .filter(/** @returns {result is ChatResponse} */ (result) => !("error" in result))
       .sort((left, right) => right.diagnostics.issueCount - left.diagnostics.issueCount);
-    setStatus("Comparison complete");
+    setStatus(state.comparison.length === results.length ? "Comparison complete" : `Completed ${state.comparison.length} of ${results.length}`);
   } catch {
     setStatus("Comparison error");
   } finally {
@@ -347,7 +364,7 @@ function renderTranscript() {
     els.transcript.innerHTML = `
       <div class="empty-state">
         <h2>Conversation</h2>
-        <p>No transcript is stored on disk. Runs stay in this browser session unless you copy them out.</p>
+        <p>Send a prompt to try one profile, or compare it across ${HARNESS_PROFILES.length} profiles. Each profile sends a separate request.</p>
       </div>
     `;
     return;
@@ -460,7 +477,9 @@ function renderComparison() {
  * @param {string} status
  */
 function startTimer(status) {
+  byId("send-error").textContent = "";
   state.activeRequestStarted = performance.now();
+  for (const id of ["send", "compare", "reset-chat"]) byId(id).setAttribute("disabled", "");
   setStatus(status);
   window.clearInterval(state.timerId);
   state.timerId = window.setInterval(() => {
@@ -471,6 +490,7 @@ function startTimer(status) {
 function stopTimer() {
   window.clearInterval(state.timerId);
   state.timerId = undefined;
+  for (const id of ["send", "compare", "reset-chat"]) byId(id).removeAttribute("disabled");
 }
 
 /**
@@ -496,7 +516,7 @@ function syncProviderDefaults() {
 }
 
 async function refreshModels() {
-  if (providerKind() !== "ollama") {
+  if (sessionModel || providerKind() !== "ollama") {
     return;
   }
 
@@ -540,6 +560,7 @@ function wireEvents() {
   byId("compare").addEventListener("click", () => void compareProfiles());
   byId("reset-chat").addEventListener("click", () => {
     state.messages = [];
+    byId("send-error").textContent = "";
     state.lastResponse = undefined;
     state.comparison = [];
     els.prompt.value = "";
@@ -565,6 +586,32 @@ function wireEvents() {
   }
 }
 
-populateControls();
-wireEvents();
-renderComparison();
+async function start() {
+  const response = await fetch("/api/health", { headers: authHeaders, cache: "no-store", redirect: "error" });
+  if (!response.ok) throw new Error();
+  const health = await response.json();
+  if (!health.ok || Boolean(health.sessionModel) !== (sessionToken !== null)) throw new Error();
+  if (health.sessionModel) {
+    sessionModel = health.sessionModel;
+    els.providerKind.value = "openai-compatible";
+    byId("provider-settings").classList.add("is-hidden");
+    const panel = byId("session-model");
+    panel.querySelector("strong").textContent = sessionModel;
+    panel.classList.remove("is-hidden");
+    byId("app").classList.add("session");
+  }
+  populateControls();
+  wireEvents();
+  renderComparison();
+  setStatus("Idle");
+  document.querySelector(".shell").removeAttribute("inert");
+}
+
+start().catch(() => {
+  setStatus("Disconnected");
+  document.querySelector(".shell").remove();
+  byId("app").insertAdjacentHTML("beforeend", `<main class="session-error" role="alert">
+    <h2>Session unavailable</h2>
+    <p>Open the full link from the terminal. If the server has stopped, start it again for a new link.</p>
+  </main>`);
+});
